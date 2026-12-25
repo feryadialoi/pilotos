@@ -814,7 +814,11 @@ impl Desktop {
             });
         };
         if !item.is_enabled() {
-            return Err(format!("{title:?} is disabled now. Nothing was done."));
+            return Err(format!(
+                "{title:?} is disabled now. Nothing was done. An app in the background can switch \
+                 off the commands for its windows. If the command should work now, call open_app with \
+                 front: true and then this again. To close a window, press \"close window\"."
+            ));
         }
         self.allow_press(&[join("menu item", &title)], &app)?;
         self.pending = Pending::Request;

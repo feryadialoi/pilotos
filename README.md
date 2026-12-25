@@ -122,6 +122,8 @@ Watch it when something important is open.
 - It works only with apps that describe themselves to the Accessibility API. Games and drawings do
   not, and some apps show only part: in Spotify, the menu bar works and the page does not.
 - It cannot drag or right-click.
+- An app in the background can switch off menu commands for its windows, such as Close and Save. The
+  agent is told so and can bring the app to the front.
 - An app may still come to the front by itself. PilotOS then puts yours back.
 
 ## 📄 License
