@@ -47,8 +47,9 @@ Decided on 2026-12-25 by 兴来大人:
 ### Acting
 
 - R-015: An element can be named as people see it (Save, button "Save", text area) instead
-  of by id, also when it is scrolled out of view. A named element is waited for, up to 3 s.
-  If the name fits several, nothing is done and the result lists them.
+  of by id. What is in view is searched first, and only then what is scrolled out of view. A
+  named element is waited for, up to 3 s. If the name fits several, nothing is done and the
+  result lists them.
   Why: naming saves the round trip that reads ids, and guessing would press the wrong one.
 - R-016: `run_code` runs a JavaScript function body that calls the other tools as
   `await tools.<name>(args)`. It returns the script's return value and logs, and then what
@@ -91,6 +92,9 @@ Decided on 2026-12-25 by 兴来大人:
 - SC-001: From Claude Code, "open TextEdit and type hello" takes at most two rounds and
   under 5 s.
 - SC-002: `snapshot`, `press` and `set_value` on a normal window each take under 100 ms.
+- SC-003: A script that makes a new TextEdit document and types a word takes under 400 ms, of
+  which TextEdit itself needs over 100 ms. Only keys are
+  followed by a wait, until the app is quiet for 25 ms.
 
 ## Assumptions
 

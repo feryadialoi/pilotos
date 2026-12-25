@@ -408,12 +408,13 @@ pub fn compact<N: Node>(root: &N, pid: i32, registry: &mut Registry<N::Key, N>) 
     }
 }
 
-/// Finds the elements under `root`, out of view too, for which `wanted` holds. It gets the kind and
-/// the label, or for text its content.
+/// Finds the elements under `root` for which `wanted` holds, with `whole` also those out of view. It
+/// gets the kind and the label, or for text its content.
 pub fn search<N: Node>(
     root: &N,
     pid: i32,
     registry: &mut Registry<N::Key, N>,
+    whole: bool,
     limit: usize,
     wanted: impl Fn(&str, &str) -> bool,
 ) -> Vec<Found<N>> {
@@ -429,7 +430,7 @@ pub fn search<N: Node>(
         }
         found.len() < limit
     };
-    Walk::new(true, &mut on).visit(root, 0, None, ("", ""));
+    Walk::new(whole, &mut on).visit(root, 0, None, ("", ""));
     found
 }
 
@@ -732,7 +733,7 @@ mod tests {
             node(attrs("AXButton", "Save"), vec![]),
         ]);
         let mut registry = Registry::default();
-        let found = search(&root, 7, &mut registry, 9, |_, label| {
+        let found = search(&root, 7, &mut registry, true, 9, |_, label| {
             label.contains("Below")
         });
         assert_eq!(found.len(), 1);

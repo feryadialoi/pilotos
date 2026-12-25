@@ -23,9 +23,12 @@ use crate::codemode;
 use crate::risk::has_consequences;
 use crate::tools::{Action, Direction, MAX_WAIT_SECONDS};
 
-/// An app is ready to be read once it reports no change for this long.
-const QUIET: Duration = Duration::from_millis(60);
+/// Keys have arrived once the app reports no change for this long.
+const KEYS_QUIET: Duration = Duration::from_millis(25);
 const SETTLE_LIMIT: Duration = Duration::from_millis(600);
+/// The same before a report of what changed.
+const REPORT_QUIET: Duration = Duration::from_millis(30);
+const REPORT_LIMIT: Duration = Duration::from_millis(250);
 /// How long typed text may take to show up.
 const TYPED_LIMIT: Duration = Duration::from_millis(800);
 const FOCUS_LIMIT: Duration = Duration::from_millis(400);
@@ -73,6 +76,17 @@ impl Output {
 
 type Result<T = Output> = std::result::Result<T, String>;
 
+/// What the app may still be busy with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Pending {
+    #[default]
+    Nothing,
+    /// An action asked of it through the Accessibility API.
+    Request,
+    /// Keys sent to it.
+    Keys,
+}
+
 pub struct Desktop {
     /// The agent's name, for the dialogs.
     agent: Arc<Mutex<String>>,
@@ -80,8 +94,7 @@ pub struct Desktop {
     registry: Registry<<Element as Node>::Key, Element>,
     /// The app the agent works in.
     target: Option<App>,
-    /// Whether something was done since the last look at the app.
-    acted: bool,
+    pending: Pending,
     /// Whether the running call was told to bring an app to the front.
     asked_for_front: bool,
     /// The lines the agent last read of each app, by id.
@@ -95,7 +108,7 @@ impl Desktop {
             waiter: Waiter::new(),
             registry: Registry::default(),
             target: None,
-            acted: false,
+            pending: Pending::Nothing,
             asked_for_front: false,
             shown: HashMap::new(),
         }
@@ -125,15 +138,14 @@ impl Desktop {
         output.unwrap_or_else(Output::error)
     }
 
-    /// Some apps come to the front when something is done in them. The user's app goes back there.
     fn keep_in_front(&mut self, user_app: &App) {
         let Some(app) = self.target.clone().filter(|app| app != user_app) else {
             return;
         };
-        if self.acted && self.waiter.settle(QUIET, SETTLE_LIMIT) != Wake::Cancelled {
-            self.acted = false;
+        if self.asked_for_front || self.settle().is_err() {
+            return;
         }
-        if !self.asked_for_front && Element::app(app.pid).is_frontmost() {
+        if Element::app(app.pid).is_frontmost() {
             let _ = Element::app(user_app.pid).bring_to_front(); // nothing better is left to try
         }
     }
@@ -217,6 +229,7 @@ impl Desktop {
         text.push_str(&outcome.logs);
         if self.target.is_some()
             && !self.waiter.canceller().is_cancelled()
+            && self.calm_down().is_ok()
             && let Ok((app, snapshot)) = self.snapshot(None)
         {
             text.push_str(&self.changes(&app, &snapshot));
@@ -328,13 +341,35 @@ impl Desktop {
         }
     }
 
-    /// Lets the app finish reacting to the last action. Every action does this first: an app handles
-    /// keys later than Accessibility calls, so a press sent right after them would overtake them.
+    /// Lets the app finish what it was told last. Every action does this first, so that it meets the
+    /// window that came of the one before.
     fn settle(&mut self) -> Result<()> {
-        if std::mem::take(&mut self.acted)
-            && self.waiter.settle(QUIET, SETTLE_LIMIT) == Wake::Cancelled
-        {
-            return Err(STOPPED.into());
+        let wake = match std::mem::take(&mut self.pending) {
+            Pending::Nothing => return Ok(()),
+            Pending::Request => {
+                // An app answers in order: once this question is answered, the action before it is
+                // done, a new window included.
+                if let Some(app) = &self.target {
+                    Element::app(app.pid).focused_window();
+                }
+                return Ok(());
+            }
+            // Keys take another way into the app than questions do, which could overtake them.
+            Pending::Keys => self.waiter.settle(KEYS_QUIET, SETTLE_LIMIT),
+        };
+        match wake {
+            Wake::Cancelled => Err(STOPPED.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Lets values that follow an action catch up, so that a report of what changed is complete.
+    fn calm_down(&mut self) -> Result<()> {
+        if self.pending != Pending::Nothing {
+            self.settle()?;
+            if self.waiter.settle(REPORT_QUIET, REPORT_LIMIT) == Wake::Cancelled {
+                return Err(STOPPED.into());
+            }
         }
         Ok(())
     }
@@ -350,7 +385,7 @@ impl Desktop {
             element.request_tree();
             self.aim_at(app.clone());
         }
-        self.acted = true;
+        self.pending = Pending::Request;
         self.asked_for_front |= front;
         if front && !element.is_frontmost() {
             let _ = element.bring_to_front(); // whether it worked shows below
@@ -436,6 +471,7 @@ impl Desktop {
             &window,
             app.pid,
             &mut self.registry,
+            true,
             MAX_FOUND,
             |kind, label| plain(&join(kind, label)).contains(&wanted),
         );
@@ -456,7 +492,6 @@ impl Desktop {
         })
     }
 
-    /// The element an agent means by an id or a name. A name is waited for.
     fn resolve(&mut self, target: &str) -> Result<(Entry<Element>, App)> {
         if Registry::<(), ()>::is_id(target) {
             return self.by_id(target);
@@ -465,15 +500,25 @@ impl Desktop {
         let mut found = Vec::new();
         let mut registry = std::mem::take(&mut self.registry);
         let waited = self.wait_until(FIND_LIMIT, || {
-            found = element.focused_window().map_or_else(Vec::new, |window| {
-                best(
-                    search(&window, app.pid, &mut registry, MAX_FOUND, |kind, label| {
-                        fit(target, kind, label).is_some()
-                    }),
-                    target,
-                )
-            });
-            !found.is_empty()
+            let Some(window) = element.focused_window() else {
+                return false;
+            };
+            // What is in view first: it is what people mean, and reading a long page takes longer.
+            for whole in [false, true] {
+                let all = search(
+                    &window,
+                    app.pid,
+                    &mut registry,
+                    whole,
+                    MAX_FOUND,
+                    |kind, label| fit(target, kind, label).is_some(),
+                );
+                found = best(all, target);
+                if !found.is_empty() {
+                    return true;
+                }
+            }
+            false
         });
         self.registry = registry;
         waited?;
@@ -502,9 +547,14 @@ impl Desktop {
             words.iter().filter(|word| name.contains(**word)).count()
         };
         let mut similar = element.focused_window().map_or_else(Vec::new, |window| {
-            search(&window, app.pid, &mut self.registry, 500, |kind, label| {
-                shared(kind, label) > 0
-            })
+            search(
+                &window,
+                app.pid,
+                &mut self.registry,
+                true,
+                500,
+                |kind, label| shared(kind, label) > 0,
+            )
         });
         similar.sort_by_key(|found| Reverse(shared(&found.item.kind, &found.item.label)));
         similar.truncate(8);
@@ -559,7 +609,7 @@ impl Desktop {
         self.settle()?;
         let (Entry { node, name, .. }, app) = self.resolve(target)?;
         self.allow_press(&node.names(), &app)?;
-        self.acted = true;
+        self.pending = Pending::Request;
         let around: Vec<_> = std::iter::successors(Some(node), Element::parent)
             .take(6)
             .collect();
@@ -593,7 +643,7 @@ impl Desktop {
         if entry.secure || node.is_secure() {
             return Err(PASSWORD.into());
         }
-        self.acted = true;
+        self.pending = Pending::Request;
         let before = node.value();
         let done = node
             .set_value(text)
@@ -630,7 +680,7 @@ impl Desktop {
             self.allow_return(&app, &element)?;
         }
         let before = field.as_ref().and_then(Element::value);
-        self.acted = true;
+        self.pending = Pending::Keys;
         let canceller = self.waiter.canceller();
         let finished = type_text(app.pid, text, || {
             // Tab in the text can move on to a password field.
@@ -663,7 +713,7 @@ impl Desktop {
         if keys.presses_a_button() {
             self.allow_return(&app, &element)?;
         }
-        self.acted = true;
+        self.pending = Pending::Keys;
         for _ in 0..repeat.clamp(1, 100) {
             if self.waiter.canceller().is_cancelled() {
                 return Err(STOPPED.into());
@@ -718,7 +768,7 @@ impl Desktop {
             return Err(format!("{title:?} is disabled now. Nothing was done."));
         }
         self.allow_press(&[join("menu item", &title)], &app)?;
-        self.acted = true;
+        self.pending = Pending::Request;
         finish(item.perform("AXPress"), &join("menu item", &title), "Chose")
     }
 
@@ -739,7 +789,7 @@ impl Desktop {
             Direction::Right => (true, pages),
             Direction::Left => (true, -pages),
         };
-        self.acted = true;
+        self.pending = Pending::Request;
         match node.scroll(sideways, pages) {
             Some(true) => Ok(Output::text("Scrolled.")),
             Some(false) => Ok(Output::text("It is already at the end.")),
@@ -960,7 +1010,7 @@ mod tests {
         let mut desktop = desktop();
         let error = desktop.press("e7").unwrap_err();
         assert!(error.contains("e7") && error.contains("Unknown"), "{error}");
-        assert!(!desktop.acted);
+        assert_eq!(desktop.pending, Pending::Nothing);
     }
 
     // spec: pilotos.R-008
@@ -969,7 +1019,7 @@ mod tests {
         let mut desktop = desktop();
         assert!(desktop.type_text("rm -rf", None).is_err());
         assert!(desktop.key("Return", 1).is_err());
-        assert!(!desktop.acted);
+        assert_eq!(desktop.pending, Pending::Nothing);
     }
 
     // spec: pilotos.R-015
