@@ -175,14 +175,14 @@ const tools = new Proxy({}, {
   get(_, tool) {
     if (typeof tool !== "string" || tool === "then") return undefined;
     return async (args) => {
-      const reply = JSON.parse(__accessos_call(tool, JSON.stringify(args === undefined ? {} : args)));
+      const reply = JSON.parse(__pilotos_call(tool, JSON.stringify(args === undefined ? {} : args)));
       if ("error" in reply) throw new Error(reply.error);
       return reply.ok;
     };
   },
 });
 const console = {
-  log: (...items) => __accessos_log(items.map((i) => typeof i === "string" ? i : JSON.stringify(i)).join(" ")),
+  log: (...items) => __pilotos_log(items.map((i) => typeof i === "string" ? i : JSON.stringify(i)).join(" ")),
 };
 console.error = console.log;
 console.warn = console.log;
@@ -198,7 +198,7 @@ fn install_host<'js>(
     let globals = ctx.globals();
     let log_state = state.clone();
     globals.set(
-        "__accessos_log",
+        "__pilotos_log",
         Function::new(ctx.clone(), move |line: String| {
             let mut state = log_state.borrow_mut();
             if state.logs.len() <= MAX_OUTPUT_BYTES {
@@ -208,7 +208,7 @@ fn install_host<'js>(
         })?,
     )?;
     globals.set(
-        "__accessos_call",
+        "__pilotos_call",
         Function::new(ctx.clone(), move |name: String, arguments: String| {
             let started = Instant::now();
             let reply = call_tool(&state, &calls, name, &arguments);
@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn returns_the_value_and_counts_calls() {
-        // spec: accessos.R-016
+        // spec: pilotos.R-016
         let outcome = run_stub(
             "const a = await tools.sum({ a: 40, b: 2 });\nconst b = await tools.sum({ a: 1, b: 1 });\nconsole.log('sums', a, b);\nreturn { total: a + b };",
         );
@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     fn a_tool_error_is_thrown_and_catchable() {
-        // spec: accessos.R-016
+        // spec: pilotos.R-016
         let caught =
             run_stub("try { await tools.fail({}); } catch (e) { return 'caught: ' + e.message; }");
         assert_eq!(caught.result, Some(json!("caught: the server said no")));
@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn run_code_is_not_callable_from_a_program() {
-        // spec: accessos.R-017
+        // spec: pilotos.R-017
         let mut reached = false;
         let outcome = run(
             "return await tools.run_code({ code: 'return 1' });",
@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn the_tool_call_limit_holds() {
-        // spec: accessos.R-017
+        // spec: pilotos.R-017
         let outcome =
             run_stub("for (let i = 0; i < 300; i++) { await tools.sum({ a: i, b: 0 }); }");
         assert_eq!(outcome.tool_calls, MAX_TOOL_CALLS);
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn the_output_limit_holds() {
-        // spec: accessos.R-017
+        // spec: pilotos.R-017
         let outcome = run_stub("return 'x'.repeat(200 * 1024);");
         assert_eq!(outcome.result, None);
         assert!(outcome.error.as_deref().unwrap().contains("output"));
@@ -379,7 +379,7 @@ mod tests {
 
     #[test]
     fn nothing_but_tools_and_console_is_reachable() {
-        // spec: accessos.R-017
+        // spec: pilotos.R-017
         let outcome = run_stub(
             "return [typeof fetch, typeof require, typeof setTimeout, typeof std, typeof os, typeof process];",
         );
@@ -388,7 +388,7 @@ mod tests {
 
     #[test]
     fn the_time_limit_stops_a_busy_loop_but_not_a_slow_tool() {
-        // spec: accessos.R-017
+        // spec: pilotos.R-017
         let started = Instant::now();
         let busy = run_for(
             "while (true) {}",

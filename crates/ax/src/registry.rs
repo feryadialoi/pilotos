@@ -1,4 +1,4 @@
-//! Element ids. An id means the same element for as long as AccessOS runs.
+//! Element ids. An id means the same element for as long as PilotOS runs.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -109,7 +109,7 @@ mod tests {
         }
     }
 
-    // spec: accessos.AC-004
+    // spec: pilotos.AC-004
     #[test]
     fn an_id_that_was_never_listed_is_unknown() {
         let mut registry = Registry::default();
@@ -119,7 +119,7 @@ mod tests {
         }
     }
 
-    // spec: accessos.R-005
+    // spec: pilotos.R-005
     #[test]
     fn an_element_keeps_its_id_and_no_other_gets_it() {
         let mut registry = Registry::default();

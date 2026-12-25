@@ -24,10 +24,10 @@ struct Cli {
 enum Command {
     /// Serves the tools to an agent over MCP. The agent starts this itself.
     #[command(
-        after_help = "Add it to Claude Code:\n  claude mcp add --scope user accessos -- accessos mcp"
+        after_help = "Add it to Claude Code:\n  claude mcp add --scope user pilotos -- pilotos mcp"
     )]
     Mcp,
-    /// Shows whether macOS lets AccessOS work in this terminal
+    /// Shows whether macOS lets PilotOS work in this terminal
     Check,
 }
 
@@ -51,12 +51,12 @@ fn main() {
 fn check() -> bool {
     let results = [
         (
-            accessos_ax::mac::is_trusted(),
+            pilotos_ax::mac::is_trusted(),
             "Accessibility",
             "to read and operate apps",
         ),
         (
-            accessos_input::escape::listen(|| {}),
+            pilotos_input::escape::listen(|| {}),
             "Input Monitoring",
             "so that Esc stops an agent",
         ),

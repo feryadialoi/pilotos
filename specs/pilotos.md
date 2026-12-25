@@ -1,13 +1,13 @@
-# AccessOS
+# PilotOS
 
-A tool that lets any AI agent operate a Mac, fast and in the background. An agent (Claude
-Code, Codex, AgentOS or any other MCP client) calls AccessOS to read apps and act in them,
+Lets your AI agents drive your Mac, fast and in the background. An agent (Claude
+Code, Codex, AgentOS or any other MCP client) calls PilotOS to read apps and act in them,
 through the macOS Accessibility (AX) API. It never takes screenshots. Asked by 兴来大人 on
-2026-12-17. Status: approved.
+2026-12-17. Status: approved. Named AccessOS until 2026-12-25.
 
 Decided on 2026-12-25 by 兴来大人:
 
-- The agent calls AccessOS, and AccessOS calls no AI. This replaces the first design, a menu
+- The agent calls PilotOS, and PilotOS calls no AI. This replaces the first design, a menu
   bar app that called the Claude API and needed an API key.
 - No screenshots, not even as a fallback.
 - Code mode, so that a whole job takes one round trip to the agent.
@@ -17,7 +17,7 @@ Decided on 2026-12-25 by 兴来大人:
 
 ### Server
 
-- R-001: `accessos mcp` serves its tools over MCP on standard input and output. It needs no
+- R-001: `pilotos mcp` serves its tools over MCP on standard input and output. It needs no
   API key and no login, and it sends nothing over the network.
 - R-002: The tools are `run_code` (R-016), `open_app`, `snapshot` (compact AX tree of an
   app's focused window: id, kind, label, value and state per element), `find`, `press`,
@@ -29,7 +29,7 @@ Decided on 2026-12-25 by 兴来大人:
     with it that come after it do not run, and their results say so.
     Why: the agent planned them on the first one working.
 - R-004: A call that needs a missing macOS permission does nothing and returns a message
-  naming it. `accessos check` lists the permissions and whether each is granted.
+  naming it. `pilotos check` lists the permissions and whether each is granted.
   - AC-002: Given Accessibility is not granted, when a tool is called, then nothing happens
     and the message names Accessibility.
 
@@ -41,7 +41,7 @@ Decided on 2026-12-25 by 兴来大人:
     nothing is pressed and the result says the id is unknown.
 - R-006: A compact snapshot leaves out invisible, zero-size and decorative elements and
   caps at 400 elements, saying how many were left out.
-- R-014: AccessOS never captures the screen and never asks for the Screen Recording
+- R-014: PilotOS never captures the screen and never asks for the Screen Recording
   permission. For an app that gives no AX data, `snapshot` says so.
 
 ### Acting
@@ -53,27 +53,27 @@ Decided on 2026-12-25 by 兴来大人:
 - R-016: `run_code` runs a JavaScript function body that calls the other tools as
   `await tools.<name>(args)`. It returns the script's return value and logs, and then what
   changed in the app since the agent last read it.
-  Why: a round trip to the agent takes over a second, and a step in AccessOS milliseconds.
+  Why: a round trip to the agent takes over a second, and a step in PilotOS milliseconds.
 - R-017: A script reaches nothing but `tools` and `console`, and is limited to 30 s of its
   own running time, 200 calls, 64 MB and 100 KiB of output. All safety rules hold in it.
-- R-008: AccessOS acts in the background. Keys go straight to the app the agent works in,
+- R-008: PilotOS acts in the background. Keys go straight to the app the agent works in,
   the pointer never moves, and the app the user has in front stays there unless the agent
   is told to bring one to the front.
 
 ### Safety
 
-- R-007: Password fields (`AXSecureTextField`) are listed without their value, and AccessOS
+- R-007: Password fields (`AXSecureTextField`) are listed without their value, and PilotOS
   never types into one: `type_text`, `set_value` and single keys are refused.
-  Why: AccessOS cannot see whether a password came from the user or from the agent.
-- R-009: AccessOS itself asks the user, in a macOS dialog, before it presses something
+  Why: PilotOS cannot see whether a password came from the user or from the agent.
+- R-009: PilotOS itself asks the user, in a macOS dialog, before it presses something
   labelled as consequential (send, delete, buy, pay, post and the like, in English, Bahasa
   Indonesia and Chinese), chooses such a menu command, or presses Return on such a default
   button. The agent can ask the same way with `confirm`. No answer in 60 s means no. Return
   in the dialog means no.
   Why: this must hold even if the agent forgets to ask or was tricked by text on a screen.
 - R-010: Esc, pressed by the user in any app while a call runs or within 10 s after one,
-  stops AccessOS within 200 ms, a running script included. Every later call is refused until
-  the agent calls `resume` and the user allows it in a dialog. An Esc that AccessOS itself
+  stops PilotOS within 200 ms, a running script included. Every later call is refused until
+  the agent calls `resume` and the user allows it in a dialog. An Esc that PilotOS itself
   sends does not count.
   - AC-005: Given a call is waiting, when the user presses Esc, then the call returns
     within 200 ms and the next call does nothing.

@@ -76,7 +76,7 @@ pub fn has_consequences(name: &str) -> bool {
 mod tests {
     use super::*;
 
-    // spec: accessos.R-009
+    // spec: pilotos.R-009
     #[test]
     fn knows_consequential_buttons_in_three_languages() {
         for name in [
@@ -93,7 +93,7 @@ mod tests {
         }
     }
 
-    // spec: accessos.R-009
+    // spec: pilotos.R-009
     #[test]
     fn leaves_ordinary_elements_alone() {
         for name in [

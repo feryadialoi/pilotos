@@ -590,7 +590,7 @@ mod tests {
         (snapshot, registry)
     }
 
-    // spec: accessos.R-006
+    // spec: pilotos.R-006
     #[test]
     fn leaves_out_invisible_empty_and_decorative_elements() {
         let mut empty = attrs("AXButton", "No size");
@@ -617,7 +617,7 @@ mod tests {
         assert_eq!(registry.get("e2").unwrap().name, "button \"Save\"");
     }
 
-    // spec: accessos.R-006
+    // spec: pilotos.R-006
     #[test]
     fn stops_at_the_cap_and_says_how_many_were_left_out() {
         let buttons = (0..450).map(|n| node(attrs("AXButton", &format!("b{n}")), vec![]));
@@ -631,7 +631,7 @@ mod tests {
         );
     }
 
-    // spec: accessos.R-007
+    // spec: pilotos.R-007
     #[test]
     fn a_secure_field_never_shows_its_value() {
         let mut password = attrs("AXTextField", "Password");
@@ -722,7 +722,7 @@ mod tests {
         assert_eq!(spaced("PopUpButton"), "pop up button");
     }
 
-    // spec: accessos.R-015
+    // spec: pilotos.R-015
     #[test]
     fn finds_by_label_out_of_view_too_and_says_what_holds_it() {
         let mut away = attrs("AXButton", "Below the window");

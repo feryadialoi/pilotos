@@ -3,40 +3,6 @@
 version = 4
 
 [[package]]
-name = "accessos"
-version = "0.1.0"
-dependencies = [
- "accessos-ax",
- "accessos-input",
- "block2",
- "clap",
- "libc",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-foundation",
- "rquickjs",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "accessos-ax"
-version = "0.1.0"
-dependencies = [
- "libc",
- "objc2-application-services",
- "objc2-core-foundation",
-]
-
-[[package]]
-name = "accessos-input"
-version = "0.1.0"
-dependencies = [
- "objc2-core-foundation",
- "objc2-core-graphics",
-]
-
-[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -443,6 +409,40 @@ name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
+
+[[package]]
+name = "pilotos"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "clap",
+ "libc",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "pilotos-ax",
+ "pilotos-input",
+ "rquickjs",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "pilotos-ax"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "objc2-application-services",
+ "objc2-core-foundation",
+]
+
+[[package]]
+name = "pilotos-input"
+version = "0.1.0"
+dependencies = [
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+]
 
 [[package]]
 name = "proc-macro2"

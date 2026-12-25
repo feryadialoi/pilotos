@@ -8,14 +8,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use accessos_ax::mac::{
+use pilotos_ax::mac::{
     Answer, AxError, Canceller, Done, Element, Waiter, Wake, explain, is_trusted,
 };
-use accessos_ax::tree::{join, plain};
-use accessos_ax::{
+use pilotos_ax::tree::{join, plain};
+use pilotos_ax::{
     Entry, Found, Item, Node, Registry, Snapshot, compact, contains_text, name_of, search,
 };
-use accessos_input::{Combo, type_text};
+use pilotos_input::{Combo, type_text};
 use serde_json::{Value, json};
 
 use crate::apps::{self, App};
@@ -41,7 +41,7 @@ const MAX_FOUND: usize = 50;
 const MAX_CHANGES: usize = 80;
 
 const STOPPED: &str = "Stopped before it was done";
-const PASSWORD: &str = "This is a password field. AccessOS never types into one. Nothing was typed. Ask \
+const PASSWORD: &str = "This is a password field. PilotOS never types into one. Nothing was typed. Ask \
                         the user to fill it in.";
 
 /// What a call gives back.
@@ -404,7 +404,7 @@ impl Desktop {
             0 => format!("{} is {place} and shows no window.", app.name),
             1 => format!(
                 "{} is {place}, but it does not tell the Accessibility API what its window shows. If \
-                 that stays so, AccessOS cannot operate it: tell the user.\n{}",
+                 that stays so, PilotOS cannot operate it: tell the user.\n{}",
                 app.name,
                 snapshot.text()
             ),
@@ -910,7 +910,7 @@ fn focus_is_secure(app: &Element) -> bool {
 
 fn missing_permission(is_trusted: bool) -> Option<&'static str> {
     (!is_trusted).then_some(
-        "Nothing was done: AccessOS needs the Accessibility permission. Tell the user to turn it on \
+        "Nothing was done: PilotOS needs the Accessibility permission. Tell the user to turn it on \
          for the app this agent runs in (their terminal) in System Settings > Privacy & Security > \
          Accessibility.",
     )
@@ -947,14 +947,14 @@ mod tests {
         }
     }
 
-    // spec: accessos.AC-002
+    // spec: pilotos.AC-002
     #[test]
     fn a_missing_permission_is_named() {
         assert!(missing_permission(false).unwrap().contains("Accessibility"));
         assert!(missing_permission(true).is_none());
     }
 
-    // spec: accessos.AC-004
+    // spec: pilotos.AC-004
     #[test]
     fn pressing_an_unknown_id_presses_nothing() {
         let mut desktop = desktop();
@@ -963,7 +963,7 @@ mod tests {
         assert!(!desktop.acted);
     }
 
-    // spec: accessos.R-008
+    // spec: pilotos.R-008
     #[test]
     fn nothing_is_typed_before_an_app_is_chosen() {
         let mut desktop = desktop();
@@ -972,7 +972,7 @@ mod tests {
         assert!(!desktop.acted);
     }
 
-    // spec: accessos.R-015
+    // spec: pilotos.R-015
     #[test]
     fn a_name_means_the_control_with_that_label() {
         for target in [
@@ -995,10 +995,10 @@ mod tests {
             .into_iter()
             .map(|found| found.item.id)
             .collect();
-        assert_eq!(ids, ["e2", "e3"]); // two buttons stay two: AccessOS does not guess
+        assert_eq!(ids, ["e2", "e3"]); // two buttons stay two: PilotOS does not guess
     }
 
-    // spec: accessos.R-016
+    // spec: pilotos.R-016
     #[test]
     fn reports_only_what_changed() {
         let mut desktop = desktop();

@@ -7,16 +7,16 @@ use serde_json::{Value, json};
 pub const MAX_WAIT_SECONDS: f64 = 10.0;
 
 pub const INSTRUCTIONS: &str = "\
-AccessOS operates the apps on the user's Mac in the background, through the Accessibility API. The \
+PilotOS operates the apps on the user's Mac in the background, through the Accessibility API. The \
 user keeps their own app in front, their keyboard and their pointer.
 
-- Every round trip to you costs seconds, and AccessOS itself needs milliseconds. So put the whole \
+- Every round trip to you costs seconds, and PilotOS itself needs milliseconds. So put the whole \
 job in one run_code script and name elements by their label. Look first (snapshot, find) only when \
 you cannot know the labels. The result shows what changed on screen, so you need no snapshot after \
 it.
 - If a name fits several elements, nothing is done and the error lists them with their ids.
 - For commands in the menu bar, use menu: it is the most exact way to do something in an app.
-- AccessOS asks the user by itself before it presses buttons such as Send, Delete or Buy. Call \
+- PilotOS asks the user by itself before it presses buttons such as Send, Delete or Buy. Call \
 confirm yourself before anything else with consequences, such as Return in a chat. If the user says \
 no, do not do it another way.
 - Password fields are for the user to fill in. Ask them to.
@@ -255,8 +255,8 @@ pub fn definitions() -> Value {
 mod tests {
     use super::*;
 
-    // spec: accessos.R-002
-    // spec: accessos.R-014
+    // spec: pilotos.R-002
+    // spec: pilotos.R-014
     #[test]
     fn every_listed_tool_can_be_called() {
         let samples = [

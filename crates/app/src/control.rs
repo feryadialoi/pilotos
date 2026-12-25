@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use accessos_ax::mac::Canceller;
+use pilotos_ax::mac::Canceller;
 
 /// Between two calls the agent is thinking, and the user may want to stop it then too.
 const ESC_COUNTS_FOR: Duration = Duration::from_secs(10);
@@ -114,11 +114,11 @@ impl Control {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use accessos_ax::mac::{Waiter, Wake};
+    use pilotos_ax::mac::{Waiter, Wake};
     use std::sync::Arc;
     use std::thread;
 
-    // spec: accessos.AC-005
+    // spec: pilotos.AC-005
     #[test]
     fn esc_ends_the_running_call_and_blocks_the_next() {
         let waiter = Waiter::new();
@@ -142,7 +142,7 @@ mod tests {
         assert_eq!(control.start("3"), Start::Go);
     }
 
-    // spec: accessos.R-010
+    // spec: pilotos.R-010
     #[test]
     fn esc_means_nothing_while_no_agent_is_at_work() {
         let control = Control::new(Waiter::new().canceller());

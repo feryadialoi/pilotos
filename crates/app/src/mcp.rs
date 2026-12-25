@@ -1,4 +1,4 @@
-//! `accessos mcp`: the tools over MCP, one JSON message per line on standard input and output.
+//! `pilotos mcp`: the tools over MCP, one JSON message per line on standard input and output.
 
 use std::io::{self, BufRead, Write};
 use std::sync::{Arc, Mutex, mpsc};
@@ -48,8 +48,8 @@ pub fn serve() {
     });
     let control: Arc<Control> = control.recv().expect("the thread starts");
     let on_escape = Arc::clone(&control);
-    if !accessos_input::escape::listen(move || on_escape.escape()) {
-        eprintln!("accessos: macOS does not let AccessOS notice Esc. Run `accessos check`.");
+    if !pilotos_input::escape::listen(move || on_escape.escape()) {
+        eprintln!("pilotos: macOS does not let PilotOS notice Esc. Run `pilotos check`.");
     }
 
     for line in io::stdin().lock().lines() {
@@ -123,7 +123,7 @@ fn answer(message: &Value) -> Option<Value> {
         "initialize" => json!({
             "protocolVersion": message["params"]["protocolVersion"].as_str().unwrap_or(PROTOCOL),
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "accessos", "title": "AccessOS", "version": env!("CARGO_PKG_VERSION") },
+            "serverInfo": { "name": "pilotos", "title": "PilotOS", "version": env!("CARGO_PKG_VERSION") },
             "instructions": tools::INSTRUCTIONS,
         }),
         "ping" => json!({}),
@@ -216,7 +216,7 @@ mod tests {
         }
     }
 
-    // spec: accessos.R-001
+    // spec: pilotos.R-001
     #[test]
     fn introduces_itself_and_lists_its_tools() {
         let hello = json!({ "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } });
@@ -236,7 +236,7 @@ mod tests {
         assert_eq!(display_name("claude-code"), "Claude Code");
     }
 
-    // spec: accessos.AC-001
+    // spec: pilotos.AC-001
     #[test]
     fn calls_sent_with_a_failed_one_are_skipped() {
         let mut desktop = desktop();
@@ -255,7 +255,7 @@ mod tests {
         assert_ne!(later["result"]["content"][0]["text"], SKIPPED);
     }
 
-    // spec: accessos.R-010
+    // spec: pilotos.R-010
     #[test]
     fn nothing_runs_after_esc() {
         let mut desktop = desktop();

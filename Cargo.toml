@@ -9,8 +9,8 @@ rust-version = "1.95"
 publish = false
 
 [workspace.dependencies]
-accessos-ax = { path = "crates/ax" }
-accessos-input = { path = "crates/input" }
+pilotos-ax = { path = "crates/ax" }
+pilotos-input = { path = "crates/input" }
 block2 = "0.6.2"
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"

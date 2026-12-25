@@ -290,7 +290,7 @@ mod tests {
         Combo::parse(text).unwrap()
     }
 
-    // spec: accessos.R-002
+    // spec: pilotos.R-002
     #[test]
     fn reads_combinations() {
         let new = combo("cmd+shift+n");
