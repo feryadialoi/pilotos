@@ -23,7 +23,7 @@ Decided on 2026-12-25 by 兴来大人:
   app's focused window: id, kind, label, value and state per element), `find`, `press`,
   `set_value`, `type_text`, `key` (combo such as `cmd+shift+n`), `menu` (a path such as
   File, New, chosen without opening the menu), `scroll`, `wait_for` (up to 10 s), `confirm`
-  (R-009) and `resume` (R-010).
+  (R-009), `resume` (R-010), `run_job` and `save_job` (R-018).
 - R-003: Calls run one at a time, in the order they arrive.
   - AC-001: Given an agent sends several calls together, when one fails, then the calls sent
     with it that come after it do not run, and their results say so.
@@ -61,6 +61,13 @@ Decided on 2026-12-25 by 兴来大人:
   the pointer never moves, and the app the user has in front stays there unless the agent
   is told to bring one to the front.
 
+- R-018: An agent can save a script that worked as a job, with a name and a sentence on what
+  it does, and the user is asked to allow it. `pilotos run <name> [words]` runs it without an
+  agent, `pilotos jobs` lists the jobs, and `run_job` runs one for an agent. The script finds
+  the words in `args`. All safety rules hold. A job is a file the user can read and change,
+  `~/.config/pilotos/jobs/<name>.js`, and its name cannot lead out of that folder.
+  Why: most of a job's time is the agent thinking, and a known job needs none.
+
 ### Safety
 
 - R-007: Password fields (`AXSecureTextField`) are listed without their value, and PilotOS
@@ -95,6 +102,9 @@ Decided on 2026-12-25 by 兴来大人:
 - SC-003: A script that makes a new TextEdit document and types a word takes under 400 ms, of
   which TextEdit itself needs over 100 ms. Only keys are
   followed by a wait, until the app is quiet for 25 ms.
+
+- SC-004: A saved job that makes a new TextEdit document with a list takes under 500 ms from
+  the command to the end.
 
 ## Assumptions
 

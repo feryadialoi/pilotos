@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 
 use crate::apps::{self, App};
 use crate::codemode;
+use crate::jobs::Jobs;
 use crate::risk::has_consequences;
 use crate::tools::{Action, Direction, MAX_WAIT_SECONDS};
 
@@ -90,6 +91,7 @@ enum Pending {
 pub struct Desktop {
     /// The agent's name, for the dialogs.
     agent: Arc<Mutex<String>>,
+    jobs: Jobs,
     waiter: Waiter,
     registry: Registry<<Element as Node>::Key, Element>,
     /// The app the agent works in.
@@ -105,6 +107,7 @@ impl Desktop {
     pub fn new(agent: Arc<Mutex<String>>) -> Self {
         Self {
             agent,
+            jobs: Jobs::open(),
             waiter: Waiter::new(),
             registry: Registry::default(),
             target: None,
@@ -126,6 +129,15 @@ impl Desktop {
         self.asked_for_front = false;
         let output = match action {
             Action::RunCode { code } => self.run_code(&code),
+            Action::RunJob { name: None, .. } => Ok(Output::text(self.jobs.summary())),
+            Action::RunJob {
+                name: Some(name),
+                words,
+            } => match self.jobs.script(&name, &words) {
+                Ok(script) => self.run_code(&script),
+                Err(error) => Err(error),
+            },
+            Action::SaveJob { name, about, code } => self.save_job(&name, &about, &code),
             Action::Snapshot { app } => self.snapshot(app.as_deref()).map(|(app, snapshot)| {
                 self.remember(&app, &snapshot);
                 self.snapshot_output(&app, &snapshot)
@@ -193,12 +205,27 @@ impl Desktop {
                 Ok(Output::text("The user allowed it."))
             }
             Action::Resume {} => Ok(Output::text("You were not stopped. Go on.")),
-            Action::RunCode { .. } => Err("run_code cannot be called from a script".into()),
+            Action::RunCode { .. } | Action::RunJob { .. } | Action::SaveJob { .. } => {
+                Err("A script cannot run or save other scripts".into())
+            }
         }
     }
 
-    /// Runs a script and reports what it gave back and what changed in the app.
     fn run_code(&mut self, code: &str) -> Result {
+        let mut output = self.run_script(code);
+        if self.target.is_some()
+            && !self.waiter.canceller().is_cancelled()
+            && self.calm_down().is_ok()
+            && let Ok((app, snapshot)) = self.snapshot(None)
+        {
+            output.text.push_str(&self.changes(&app, &snapshot));
+            self.remember(&app, &snapshot);
+        }
+        Ok(output)
+    }
+
+    /// Runs a script and gives back what it returned and logged.
+    fn run_script(&mut self, code: &str) -> Output {
         let canceller = self.canceller();
         let stopped = canceller.clone();
         let outcome = codemode::run(
@@ -227,19 +254,41 @@ impl Desktop {
             text.push('\n');
         }
         text.push_str(&outcome.logs);
-        if self.target.is_some()
-            && !self.waiter.canceller().is_cancelled()
-            && self.calm_down().is_ok()
-            && let Ok((app, snapshot)) = self.snapshot(None)
-        {
-            text.push_str(&self.changes(&app, &snapshot));
-            self.remember(&app, &snapshot);
-        }
-        Ok(Output {
+        Output {
             text,
             data: None,
             failed: outcome.error.is_some(),
-        })
+        }
+    }
+
+    /// Runs a saved job for the user. It reports no changes: nobody has to read them.
+    pub fn run_job(&mut self, script: &str) -> Output {
+        if let Some(message) = missing_permission(is_trusted()) {
+            return Output::error(message);
+        }
+        let user_app = apps::frontmost();
+        let output = self.run_script(script);
+        if let Some(user_app) = user_app {
+            self.keep_in_front(&user_app);
+        }
+        output
+    }
+
+    /// Saves a job if the user allows it, because it can run later with nobody watching.
+    fn save_job(&self, name: &str, about: &str, code: &str) -> Result {
+        let what = if self.jobs.exists(name)? {
+            "Replace the saved job"
+        } else {
+            "Save the job"
+        };
+        self.confirm(&format!(
+            "{what} \"{name}\"? {about}\n\nIt can then run without an agent."
+        ))?;
+        let path = self.jobs.save(name, about, code)?;
+        Ok(Output::text(format!(
+            "Saved. The user can run it with: pilotos run {name}\nIts file is {}",
+            path.display()
+        )))
     }
 
     fn remember(&mut self, app: &App, snapshot: &Snapshot) {

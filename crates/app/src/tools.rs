@@ -15,6 +15,8 @@ job in one run_code script and name elements by their label. Look first (snapsho
 you cannot know the labels. The result shows what changed on screen, so you need no snapshot after \
 it.
 - If a name fits several elements, nothing is done and the error lists them with their ids.
+- If the user wants to do a job again and again, save the script that worked with save_job. Take what \
+changes from `args`. They can then run it without you, in milliseconds.
 - For commands in the menu bar, use menu: it is the most exact way to do something in an app.
 - PilotOS asks the user by itself before it presses buttons such as Send, Delete or Buy. Call \
 confirm yourself before anything else with consequences, such as Return in a chat. If the user says \
@@ -97,6 +99,16 @@ pub enum Action {
     WaitFor {
         text: String,
         seconds: Option<f64>,
+    },
+    RunJob {
+        name: Option<String>,
+        #[serde(default)]
+        words: Vec<String>,
+    },
+    SaveJob {
+        name: String,
+        about: String,
+        code: String,
     },
     Confirm {
         action: String,
@@ -233,6 +245,28 @@ pub fn definitions() -> Value {
             })
         ),
         tool(
+            "run_job",
+            false,
+            "Runs a job the user saved. Without a name, lists the saved jobs.",
+            &[],
+            json!({
+                "name": text("The job's name"),
+                "words": { "type": "array", "items": { "type": "string" }, "description": "What the script finds in args" },
+            })
+        ),
+        tool(
+            "save_job",
+            false,
+            "Saves a script under a name, so that the user can run it later without an agent. The user is \
+             asked to allow it. Save only a script that worked.",
+            &["name", "about", "code"],
+            json!({
+                "name": text("Small letters, digits and dashes, such as shopping-list"),
+                "about": text("One short sentence on what it does and which words it takes"),
+                "code": text("The script, as for run_code. args holds the words given when it runs, as an array of strings"),
+            })
+        ),
+        tool(
             "confirm",
             false,
             "Asks the user, in a dialog on their Mac, to allow something with consequences. Call it right \
@@ -271,6 +305,11 @@ mod tests {
             ("menu", json!({ "path": ["File"] })),
             ("scroll", json!({ "direction": "down" })),
             ("wait_for", json!({ "text": "x" })),
+            ("run_job", json!({ "name": "x", "words": ["y"] })),
+            (
+                "save_job",
+                json!({ "name": "x", "about": "y", "code": "return 1" }),
+            ),
             ("confirm", json!({ "action": "x" })),
             ("resume", json!({})),
         ];

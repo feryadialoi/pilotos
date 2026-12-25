@@ -9,7 +9,7 @@
 ![MCP](https://img.shields.io/badge/MCP-server-8a63d2)
 ![MIT](https://img.shields.io/badge/license-MIT-61afef)
 
-[Why PilotOS](#-why-pilotos) · [Install](#-install) · [Use it](#-use-it) · [Tools](#-tools) · [Safety](#-safety) · [Limits](#-limits)
+[Why PilotOS](#-why-pilotos) · [Install](#-install) · [Use it](#-use-it) · [Saved jobs](#-saved-jobs) · [Tools](#-tools) · [Safety](#-safety) · [Limits](#-limits)
 
 </div>
 
@@ -68,6 +68,23 @@ await tools.menu({path: ['File', 'New']});
 await tools.type_text({target: 'text area', text: 'milk\neggs\nrice'});
 ```
 
+## ⚡ Saved jobs
+
+Most of the time goes to the agent thinking. For something you do often, let it work the job out
+once and save it:
+
+> Save that as the job shopping-list, so that I can give the items when I run it.
+
+A dialog asks you to allow it. From then on it runs without an agent:
+
+```sh
+pilotos run shopping-list tea "olive oil" rice   # 320 to 440 ms, program start included
+pilotos jobs                                     # lists your jobs
+```
+
+A job is a small script you can read and change, in `~/.config/pilotos/jobs`. Delete its file to
+remove it. The safety rules below hold for jobs too.
+
 ## 🧰 Tools
 
 | Tool | Does |
@@ -81,6 +98,7 @@ await tools.type_text({target: 'text area', text: 'milk\neggs\nrice'});
 | `type_text`, `key` | Type text, or press a key or shortcut, in that app only |
 | `menu` | Runs a menu bar command without opening the menu |
 | `scroll`, `wait_for` | Scroll an area, or wait until a text appears |
+| `save_job`, `run_job` | Save a script that worked, or run a saved one |
 | `confirm`, `resume` | Ask you to allow something, or to go on after you pressed Esc |
 
 ## 🛟 Safety
