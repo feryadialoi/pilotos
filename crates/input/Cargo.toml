@@ -1,0 +1,13 @@
+[package]
+name = "accessos-input"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+objc2-core-foundation.workspace = true
+objc2-core-graphics.workspace = true
+
+[lints]
+workspace = true
