@@ -1,7 +1,9 @@
 //! Turns a window's AX tree into the short list agents read, and finds elements in it by name.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
+use std::iter::Peekable;
+use std::vec::IntoIter;
 
 use crate::registry::{Entry, Registry};
 
@@ -11,6 +13,8 @@ pub const MAX_ELEMENTS: usize = 400;
 const MAX_READ: usize = 6000;
 /// The same for a search, which has to reach what is out of view.
 const MAX_SEARCHED: usize = 40_000;
+/// The most elements read to find the text that names a row.
+const MAX_READ_FOR_A_NAME: usize = 30;
 
 const MAX_TEXT: usize = 200;
 const MAX_LONG_TEXT: usize = 4000;
@@ -86,6 +90,10 @@ impl Attrs {
         matches!(self.role.as_str(), "AXStaticText" | "AXHeading")
     }
 
+    fn is_unnamed_row(&self) -> bool {
+        self.role == "AXRow" && self.label().is_empty()
+    }
+
     fn is_editable(&self) -> bool {
         matches!(
             self.role.as_str(),
@@ -153,6 +161,28 @@ impl Attrs {
                 _ => !self.label().is_empty(),
             }
     }
+
+    /// Whether the element says nothing itself but may show what belongs together.
+    fn holder(&self) -> Option<Holder> {
+        if self.is_worth_listing() {
+            return None;
+        }
+        match self.role.as_str() {
+            "AXBrowser" | "AXDrawer" | "AXList" | "AXMenu" | "AXOutline" | "AXPopover"
+            | "AXRadioGroup" | "AXTabGroup" | "AXTable" | "AXToolbar" => Some(Holder::Area),
+            "AXGroup" => Some(Holder::Group),
+            _ => None,
+        }
+    }
+}
+
+/// An element without a label that only holds others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Holder {
+    /// Its kind tells what it is for, such as a toolbar.
+    Area,
+    /// Any group. Web pages nest them many deep.
+    Group,
 }
 
 /// One AX element. Tests use a fake one.
@@ -172,6 +202,8 @@ pub struct Item {
     pub id: String,
     /// How many listed elements hold it.
     pub depth: usize,
+    /// The id of the listed element that holds it.
+    pub parent: Option<String>,
     /// Such as `button`.
     pub kind: String,
     pub label: String,
@@ -217,6 +249,8 @@ pub struct Snapshot {
     pub out_of_view: usize,
     /// Whether the tree was too large to read to its end.
     pub cut_short: bool,
+    /// The app's other windows and panels, without what they hold.
+    pub others: Vec<Item>,
 }
 
 impl Snapshot {
@@ -243,6 +277,12 @@ impl Snapshot {
                 self.out_of_view
             ));
         }
+        if !self.others.is_empty() {
+            text.push_str("Other windows (snapshot or find with window reads one):\n");
+            for item in &self.others {
+                text.push_str(&format!(" {}\n", item.line()));
+            }
+        }
         text
     }
 }
@@ -261,14 +301,27 @@ pub struct Found<N> {
 struct Visit<'a, N> {
     node: &'a N,
     attrs: &'a Attrs,
+    holder: Option<Holder>,
     depth: usize,
     inside: &'a str,
+}
+
+/// What the walk knows about the listed element that holds the next ones.
+#[derive(Clone, Copy, Default)]
+struct Parent<'a> {
+    name: &'a str,
+    /// The label that a text inside need not repeat.
+    label: &'a str,
+    /// Whether it is one thing, such as a button or a row, so that groups in it mean nothing.
+    is_one_thing: bool,
 }
 
 struct Walk<'a, N: Node> {
     /// Whether to visit what is out of view, too.
     whole: bool,
     seen: HashSet<N::Key>,
+    /// What was read to name a row, before the walk came to it.
+    ahead: HashMap<N::Key, (Attrs, Vec<N>)>,
     out_of_view: usize,
     cut_short: bool,
     /// Called with each element worth listing. Returns whether to go on.
@@ -281,6 +334,7 @@ impl<'a, N: Node> Walk<'a, N> {
         Self {
             whole,
             seen: HashSet::new(),
+            ahead: HashMap::new(),
             out_of_view: 0,
             cut_short: false,
             on,
@@ -288,7 +342,7 @@ impl<'a, N: Node> Walk<'a, N> {
         }
     }
 
-    fn visit(&mut self, node: &N, depth: usize, clip: Option<Rect>, parent: (&str, &str)) {
+    fn visit(&mut self, node: &N, depth: usize, clip: Option<Rect>, parent: Parent) {
         if self.done {
             return;
         }
@@ -300,7 +354,8 @@ impl<'a, N: Node> Walk<'a, N> {
         if !self.seen.insert(node.key()) {
             return;
         }
-        let Some((mut attrs, children)) = node.read() else {
+        let read = self.ahead.remove(&node.key()).or_else(|| node.read());
+        let Some((mut attrs, children)) = read else {
             return;
         };
         if matches!(attrs.role.as_str(), "AXRow" | "AXCell") {
@@ -319,11 +374,22 @@ impl<'a, N: Node> Walk<'a, N> {
         let has_area = attrs
             .frame
             .is_some_and(|frame| frame.width > 0.0 && frame.height > 0.0);
-        let (parent_name, parent_label) = parent;
+        if attrs.is_unnamed_row() {
+            let ahead = &mut self.ahead;
+            attrs.title = first_text(&children, &mut |node: &N| {
+                let read = node.read()?;
+                ahead.insert(node.key(), read.clone());
+                Some(read)
+            })
+            .map_or_else(String::new, |(_, text)| text);
+        }
+        let holder = attrs
+            .holder()
+            .filter(|holder| *holder == Holder::Area || !parent.is_one_thing);
         let repeats_parent = attrs.is_text()
-            && !parent_label.is_empty()
-            && (attrs.value.trim() == parent_label || attrs.label() == parent_label);
-        if !has_area || !attrs.is_worth_listing() || repeats_parent {
+            && !parent.label.is_empty()
+            && (attrs.value.trim() == parent.label || attrs.label() == parent.label);
+        if !has_area || !(attrs.is_worth_listing() || holder.is_some()) || repeats_parent {
             // A closed pop-up button keeps its menu as a child without a size.
             for child in &children {
                 self.visit(child, depth, clip, parent);
@@ -334,17 +400,65 @@ impl<'a, N: Node> Walk<'a, N> {
         if !(self.on)(Visit {
             node,
             attrs: &attrs,
+            holder,
             depth,
-            inside: parent_name,
+            inside: parent.name,
         }) {
             self.done = true;
             return;
         }
-        let (name, label) = (name(&attrs), attrs.label().to_owned());
+        let own_name = name(&attrs);
+        let inside = match holder {
+            Some(Holder::Group) => parent,
+            Some(Holder::Area) => Parent {
+                name: &own_name,
+                ..parent
+            },
+            None => Parent {
+                name: &own_name,
+                label: attrs.label(),
+                is_one_thing: attrs.is_control() || attrs.role == "AXRow",
+            },
+        };
         for child in &children {
-            self.visit(child, depth + 1, clip, (&name, &label));
+            self.visit(child, depth + 1, clip, inside);
         }
     }
+}
+
+/// The first text among these elements and what they hold, in reading order. People call a row by
+/// it.
+fn first_text<N: Node>(
+    nodes: &[N],
+    read: &mut impl FnMut(&N) -> Option<(Attrs, Vec<N>)>,
+) -> Option<(N, String)> {
+    let mut open: Vec<_> = nodes.iter().rev().cloned().collect();
+    for _ in 0..MAX_READ_FOR_A_NAME {
+        let node = open.pop()?;
+        let Some((attrs, children)) = read(&node) else {
+            continue;
+        };
+        if attrs.is_text() || (attrs.is_editable() && !attrs.is_secure()) {
+            let text = match attrs.value.trim() {
+                "" if attrs.is_text() => attrs.label(),
+                value => value,
+            };
+            if !text.is_empty() {
+                return Some((node, text.to_owned()));
+            }
+        }
+        open.extend(children.into_iter().rev());
+    }
+    None
+}
+
+/// The element inside a row that gives the row its name, if the row has no label of its own.
+pub fn names_row<N: Node>(row: &N) -> Option<N> {
+    let (attrs, children) = row.read()?;
+    if !attrs.is_unnamed_row() {
+        return None;
+    }
+    first_text(&children, &mut |node: &N| node.read()).map(|(node, _)| node)
 }
 
 fn name_by_title_element<N: Node>(node: &N, attrs: &mut Attrs) {
@@ -375,6 +489,7 @@ fn item<N: Node>(visit: &Visit<N>, pid: i32, registry: &mut Registry<N::Key, N>)
     Item {
         id,
         depth: visit.depth,
+        parent: None,
         kind: kind(attrs),
         label: label(attrs).to_owned(),
         value: value.map(str::to_owned),
@@ -387,25 +502,116 @@ fn item<N: Node>(visit: &Visit<N>, pid: i32, registry: &mut Registry<N::Key, N>)
 
 /// Lists the elements in view under `root` and gives each an id in `registry`.
 pub fn compact<N: Node>(root: &N, pid: i32, registry: &mut Registry<N::Key, N>) -> Snapshot {
-    let mut items = Vec::new();
-    let mut left_out = 0;
+    let mut flat = Vec::new();
     let mut on = |visit: Visit<N>| {
-        if items.len() < MAX_ELEMENTS {
-            items.push(item(&visit, pid, registry));
-        } else {
-            left_out += 1;
-        }
+        flat.push(Listed {
+            node: visit.node.clone(),
+            attrs: visit.attrs.clone(),
+            holder: visit.holder,
+            depth: visit.depth,
+            holds: Vec::new(),
+        });
         true
     };
     let mut walk = Walk::new(false, &mut on);
-    walk.visit(root, 0, None, ("", ""));
-    let (out_of_view, cut_short) = (walk.out_of_view, walk.cut_short);
-    Snapshot {
-        items,
-        left_out,
-        out_of_view,
-        cut_short,
+    walk.visit(root, 0, None, Parent::default());
+    let mut snapshot = Snapshot {
+        out_of_view: walk.out_of_view,
+        cut_short: walk.cut_short,
+        ..Snapshot::default()
+    };
+    let mut named = 0;
+    for listed in nest(&mut flat.into_iter().peekable(), 0) {
+        listed.add_to(&mut snapshot, &mut named, 0, None, pid, registry);
     }
+    snapshot
+}
+
+/// An element that a snapshot may list, and what it holds.
+struct Listed<N> {
+    node: N,
+    attrs: Attrs,
+    holder: Option<Holder>,
+    depth: usize,
+    holds: Vec<Self>,
+}
+
+/// Puts elements from `depth` on into those that hold them, and drops the holders that group
+/// nothing.
+fn nest<N>(flat: &mut Peekable<IntoIter<Listed<N>>>, depth: usize) -> Vec<Listed<N>> {
+    let mut nested = Vec::new();
+    while let Some(mut listed) = flat.next_if(|listed| listed.depth >= depth) {
+        listed.holds = nest(flat, listed.depth + 1);
+        if listed.holder.is_some() && listed.holds.len() < 2 {
+            nested.append(&mut listed.holds);
+        } else {
+            nested.push(listed);
+        }
+    }
+    match nested.as_mut_slice() {
+        // With nothing beside it, a group sets nothing apart.
+        [only] if only.holder == Some(Holder::Group) => std::mem::take(&mut only.holds),
+        _ => nested,
+    }
+}
+
+impl<N: Node> Listed<N> {
+    fn add_to(
+        self,
+        snapshot: &mut Snapshot,
+        named: &mut usize,
+        depth: usize,
+        parent: Option<&str>,
+        pid: i32,
+        registry: &mut Registry<N::Key, N>,
+    ) {
+        let is_full = *named >= MAX_ELEMENTS;
+        if self.holder.is_none() {
+            if is_full {
+                snapshot.left_out += 1;
+            } else {
+                *named += 1;
+            }
+        }
+        let mut id = None;
+        if !is_full {
+            let visit = Visit {
+                node: &self.node,
+                attrs: &self.attrs,
+                holder: self.holder,
+                depth,
+                inside: "",
+            };
+            let mut item = item(&visit, pid, registry);
+            item.parent = parent.map(str::to_owned);
+            id = Some(item.id.clone());
+            snapshot.items.push(item);
+        }
+        for listed in self.holds {
+            listed.add_to(snapshot, named, depth + 1, id.as_deref(), pid, registry);
+        }
+    }
+}
+
+/// Gives a window an id without reading what it holds, or `None` if there is nothing to see.
+pub fn window_item<N: Node>(
+    window: &N,
+    pid: i32,
+    registry: &mut Registry<N::Key, N>,
+) -> Option<Item> {
+    let mut attrs = window.read()?.0;
+    attrs
+        .frame
+        .filter(|frame| frame.width > 0.0 && frame.height > 0.0)?;
+    attrs.focused = false;
+    let visit = Visit {
+        node: window,
+        attrs: &attrs,
+        holder: None,
+        depth: 0,
+        inside: "",
+    };
+    Some(item(&visit, pid, registry))
 }
 
 /// Finds the elements under `root` for which `wanted` holds, with `whole` also those out of view. It
@@ -420,7 +626,7 @@ pub fn search<N: Node>(
 ) -> Vec<Found<N>> {
     let mut found = Vec::new();
     let mut on = |visit: Visit<N>| {
-        if wanted(&kind(visit.attrs), label(visit.attrs)) {
+        if visit.holder != Some(Holder::Group) && wanted(&kind(visit.attrs), label(visit.attrs)) {
             found.push(Found {
                 node: visit.node.clone(),
                 item: item(&visit, pid, registry),
@@ -430,7 +636,7 @@ pub fn search<N: Node>(
         }
         found.len() < limit
     };
-    Walk::new(whole, &mut on).visit(root, 0, None, ("", ""));
+    Walk::new(whole, &mut on).visit(root, 0, None, Parent::default());
     found
 }
 
@@ -439,7 +645,7 @@ pub fn contains_text<N: Node>(root: &N, needle: &str) -> bool {
     let needle = plain(needle);
     let mut found = false;
     let mut on = |visit: Visit<N>| {
-        let value = if visit.attrs.is_secure() {
+        let value = if visit.attrs.is_secure() || visit.holder.is_some() {
             ""
         } else {
             &visit.attrs.value
@@ -447,13 +653,27 @@ pub fn contains_text<N: Node>(root: &N, needle: &str) -> bool {
         found = plain(label(visit.attrs)).contains(&needle) || plain(value).contains(&needle);
         !found
     };
-    Walk::new(false, &mut on).visit(root, 0, None, ("", ""));
+    Walk::new(false, &mut on).visit(root, 0, None, Parent::default());
     found
 }
 
 /// The element's name now, as a listing would show it, or `None` if it no longer exists.
 pub fn name_of<N: Node>(node: &N) -> Option<String> {
-    let mut attrs = node.read()?.0;
+    let (mut attrs, children) = node.read()?;
+    if attrs.is_unnamed_row()
+        && let Some((_, text)) = first_text(&children, &mut |node: &N| node.read())
+    {
+        attrs.title = text;
+    }
+    named(node, attrs)
+}
+
+/// The same, but a row is not named by what it holds.
+pub fn own_name_of<N: Node>(node: &N) -> Option<String> {
+    named(node, node.read()?.0)
+}
+
+fn named<N: Node>(node: &N, mut attrs: Attrs) -> Option<String> {
     if attrs.role.is_empty() {
         return None;
     }
@@ -630,6 +850,81 @@ mod tests {
                 .text()
                 .contains("(51 more elements were left out: use find)")
         );
+    }
+
+    fn text(value: &str) -> Fake {
+        let mut text = attrs("AXStaticText", "");
+        text.value = value.into();
+        node(text, vec![])
+    }
+
+    fn button(title: &str) -> Fake {
+        node(attrs("AXButton", title), vec![])
+    }
+
+    // spec: pilotos.R-019
+    #[test]
+    fn a_row_has_the_name_of_its_first_text() {
+        let cell = |held| node(attrs("AXCell", ""), held);
+        let row = node(
+            attrs("AXRow", ""),
+            vec![cell(vec![text("Work")]), cell(vec![text("12 items")])],
+        );
+        let (snapshot, registry) = snapshot(&window(vec![row.clone()]));
+        assert_eq!(
+            snapshot.text(),
+            "e1 window \"Untitled\"\n e2 row \"Work\"\n  e3 text \"12 items\"\n"
+        );
+        // Otherwise its id would not work: it is checked against the name before each use.
+        assert_eq!(name_of(&row).unwrap(), registry.get("e2").unwrap().name);
+        assert_eq!(own_name_of(&row).unwrap(), "row");
+        assert_eq!(name_of(&names_row(&row).unwrap()).unwrap(), "text \"Work\"");
+    }
+
+    // spec: pilotos.R-007
+    #[test]
+    fn a_password_never_names_its_row() {
+        let mut password = attrs("AXTextField", "");
+        password.subrole = "AXSecureTextField".into();
+        password.value = "hunter2".into();
+        let row = node(attrs("AXRow", ""), vec![node(password, vec![])]);
+        assert_eq!(name_of(&row).unwrap(), "row");
+    }
+
+    // spec: pilotos.R-019
+    #[test]
+    fn lists_a_holder_only_if_it_groups_something() {
+        let group = |held| node(attrs("AXGroup", ""), held);
+        let post = |name| group(vec![group(vec![text(name), button("Like")])]);
+        let root = window(vec![group(vec![
+            node(attrs("AXToolbar", ""), vec![button("New"), button("Share")]),
+            node(attrs("AXList", ""), vec![button("Alone")]),
+            post("Ana"),
+            post("Budi"),
+        ])]);
+        let (snapshot, _) = snapshot(&root);
+        assert_eq!(
+            snapshot.text(),
+            "e1 window \"Untitled\"\n \
+             e2 toolbar\n  e3 button \"New\"\n  e4 button \"Share\"\n \
+             e5 button \"Alone\"\n \
+             e6 group\n  e7 text \"Ana\"\n  e8 button \"Like\"\n \
+             e9 group\n  e10 text \"Budi\"\n  e11 button \"Like\"\n"
+        );
+        assert_eq!(snapshot.items[7].parent.as_deref(), Some("e6"));
+    }
+
+    // spec: pilotos.R-019
+    #[test]
+    fn holders_do_not_push_elements_out_of_the_list() {
+        let groups = (0..200).map(|n| {
+            let held = vec![button(&format!("a{n}")), button(&format!("b{n}"))];
+            node(attrs("AXGroup", ""), held)
+        });
+        let (snapshot, _) = snapshot(&window(groups.collect()));
+        let named = snapshot.items.iter().filter(|item| item.kind != "group");
+        assert_eq!(named.count(), MAX_ELEMENTS);
+        assert_eq!(snapshot.left_out, 1); // the window takes one of the 400
     }
 
     // spec: pilotos.R-007

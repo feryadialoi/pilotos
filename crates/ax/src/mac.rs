@@ -235,8 +235,50 @@ impl Element {
     pub fn names(&self) -> Vec<String> {
         std::iter::successors(Some(self.clone()), Self::parent)
             .take(3)
-            .filter_map(|element| crate::tree::name_of(&element))
+            .filter_map(|element| crate::tree::own_name_of(&element))
             .collect()
+    }
+
+    /// The app's windows and panels, and whatever else it shows, such as an open menu or the desktop.
+    pub fn windows(&self) -> Vec<Self> {
+        let list = |name| {
+            self.get(name)
+                .map_or_else(Vec::new, |value| elements(&value))
+        };
+        let mut windows = list("AXWindows");
+        for child in list("AXChildren") {
+            let role = child
+                .get("AXRole")
+                .map_or_else(String::new, |role| string(&role));
+            if !windows.contains(&child)
+                && !matches!(
+                    role.as_str(),
+                    "" | "AXMenuBar" | "AXFunctionRowTopLevelElement"
+                )
+            {
+                windows.push(child);
+            }
+        }
+        windows
+    }
+
+    /// The window or panel around this element.
+    pub fn window(&self) -> Option<Self> {
+        self.element("AXWindow")
+    }
+
+    /// Whether this element is `other` or is inside it.
+    pub fn is_in(&self, other: &Self) -> bool {
+        std::iter::successors(Some(self.clone()), Self::parent)
+            .take(200)
+            .any(|element| element == *other)
+    }
+
+    /// Makes this the window of its app that takes the keyboard.
+    pub fn make_main(&self) {
+        // An app may know only one of them. Whether it worked shows in its focused window.
+        let _ = self.set("AXMain", CFBoolean::new(true));
+        let _ = self.perform("AXRaise");
     }
 
     /// Sets a text value, or a number if the element holds one (a slider, a check box).

@@ -13,7 +13,8 @@ use pilotos_ax::mac::{
 };
 use pilotos_ax::tree::{join, plain};
 use pilotos_ax::{
-    Entry, Found, Item, Node, Registry, Snapshot, compact, contains_text, name_of, search,
+    Entry, Found, Item, Node, Registry, Snapshot, compact, contains_text, name_of, names_row,
+    search, window_item,
 };
 use pilotos_input::{Combo, type_text};
 use serde_json::{Value, json};
@@ -138,10 +139,12 @@ impl Desktop {
                 Err(error) => Err(error),
             },
             Action::SaveJob { name, about, code } => self.save_job(&name, &about, &code),
-            Action::Snapshot { app } => self.snapshot(app.as_deref()).map(|(app, snapshot)| {
-                self.remember(&app, &snapshot);
-                self.snapshot_output(&app, &snapshot)
-            }),
+            Action::Snapshot { app, window: None } => {
+                self.snapshot(app.as_deref()).map(|(app, snapshot)| {
+                    self.remember(&app, &snapshot);
+                    self.snapshot_output(&app, &snapshot)
+                })
+            }
             action => self.step(action),
         };
         if let Some(user_app) = user_app {
@@ -178,15 +181,42 @@ impl Desktop {
         Ok(node.focus().is_ok() && self.wait_until(FOCUS_LIMIT, || node.is_focused())?)
     }
 
+    /// Makes the window around an element the one of its app that gets the keys. Returns whether it is.
+    fn enter_window(&self, node: &Element) -> Result<bool> {
+        let (_, app) = self.target()?;
+        let has_it = || {
+            app.focused_element().as_ref() == Some(node)
+                || app
+                    .focused_window()
+                    .is_none_or(|window| node.is_in(&window))
+        };
+        if has_it() {
+            return Ok(true);
+        }
+        if let Some(window) = node.window() {
+            window.make_main();
+        }
+        self.wait_until(FOCUS_LIMIT, has_it)
+    }
+
     /// Does one thing, for the agent or for its script.
     fn step(&mut self, action: Action) -> Result {
         match action {
             Action::OpenApp { app, front } => self.open_app(&app, front),
-            Action::Snapshot { app } => {
+            Action::Snapshot { app, window: None } => {
                 let (app, snapshot) = self.snapshot(app.as_deref())?;
                 Ok(self.snapshot_output(&app, &snapshot))
             }
-            Action::Find { text } => self.find(&text),
+            Action::Snapshot {
+                app,
+                window: Some(name),
+            } => {
+                let app = self.app_to_read(app.as_deref())?;
+                let window = self.window_named(&name, &app)?;
+                let snapshot = compact(&window, app.pid, &mut self.registry);
+                Ok(self.snapshot_output(&app, &snapshot))
+            }
+            Action::Find { text, window } => self.find(&text, window.as_deref()),
             Action::Press { target } => self.press(&target),
             Action::SetValue { target, text } => self.set_value(&target, &text),
             Action::TypeText { text, target } => self.type_text(&text, target.as_deref()),
@@ -295,6 +325,7 @@ impl Desktop {
         let lines = snapshot
             .items
             .iter()
+            .chain(&snapshot.others)
             .map(|item| (item.id.clone(), item.line()));
         self.shown.insert(app.pid, lines.collect());
     }
@@ -313,9 +344,15 @@ impl Desktop {
                 None => lines.push(format!("+ {}{line}", " ".repeat(item.depth))),
             }
         }
-        let gone = shown
-            .iter()
-            .filter(|(id, _)| !snapshot.items.iter().any(|item| item.id == **id));
+        for item in &snapshot.others {
+            if !shown.contains_key(&item.id) {
+                lines.push(format!("+ {} (another window)", item.line()));
+            }
+        }
+        let gone = shown.iter().filter(|(id, _)| {
+            let mut all = snapshot.items.iter().chain(&snapshot.others);
+            !all.any(|item| item.id == **id)
+        });
         let mut gone: Vec<_> = gone.map(|(_, line)| format!("- {line}")).collect();
         gone.sort_by_key(|line| (line.len(), line.clone())); // by number of the id, roughly
         if gone.len() > 10 {
@@ -453,7 +490,8 @@ impl Desktop {
         }))
     }
 
-    fn snapshot(&mut self, name: Option<&str>) -> Result<(App, Snapshot)> {
+    /// The app to take a snapshot of, once it has done what it was told last.
+    fn app_to_read(&mut self, name: Option<&str>) -> Result<App> {
         let app = match name {
             Some(name) => apps::running(name)
                 .ok_or_else(|| format!("{name} is not open. Use open_app to open it."))?,
@@ -469,12 +507,79 @@ impl Desktop {
             self.aim_at(app.clone());
         }
         self.settle()?;
-        let snapshot = element
-            .focused_window()
-            .map_or_else(Snapshot::default, |window| {
-                compact(&window, app.pid, &mut self.registry)
-            });
+        Ok(app)
+    }
+
+    /// What the focused window shows, and which other windows there are.
+    fn snapshot(&mut self, name: Option<&str>) -> Result<(App, Snapshot)> {
+        let app = self.app_to_read(name)?;
+        let element = Element::app(app.pid);
+        let focused = element.focused_window();
+        let mut snapshot = focused.as_ref().map_or_else(Snapshot::default, |window| {
+            compact(window, app.pid, &mut self.registry)
+        });
+        snapshot.others = self
+            .other_windows(&app, focused.as_ref())
+            .into_iter()
+            .map(|(_, item)| item)
+            .collect();
         Ok((app, snapshot))
+    }
+
+    fn other_windows(&mut self, app: &App, focused: Option<&Element>) -> Vec<(Element, Item)> {
+        Element::app(app.pid)
+            .windows()
+            .into_iter()
+            // A sheet can be the focused window, and then the window under it is no other one.
+            .filter(|window| focused.is_none_or(|focused| !focused.is_in(window)))
+            .filter_map(|window| {
+                let item = window_item(&window, app.pid, &mut self.registry)?;
+                Some((window, item))
+            })
+            .collect()
+    }
+
+    /// A window of the app by its title or id.
+    fn window_named(&mut self, name: &str, app: &App) -> Result<Element> {
+        let windows = self.other_windows(app, None);
+        let named: Vec<_> = windows
+            .iter()
+            .filter(|(_, item)| item.id == name || fit(name, &item.kind, &item.label).is_some())
+            .collect();
+        if let [(window, _)] = named.as_slice() {
+            return Ok(window.clone());
+        }
+        let problem = if named.is_empty() {
+            format!("{} has no window named {name:?}.", app.name)
+        } else {
+            format!("{} windows are named {name:?}. Use the id.", named.len())
+        };
+        let lines: Vec<_> = windows.iter().map(|(_, item)| item.line()).collect();
+        Err(format!("{problem} It has:\n{}", lines.join("\n")))
+    }
+
+    /// Says where else in the app there is something the focused window lacks, or nothing.
+    fn elsewhere(&mut self, app: &App, wanted: impl Fn(&str, &str) -> bool) -> String {
+        let focused = Element::app(app.pid).focused_window();
+        let mut lines = Vec::new();
+        for (window, item) in self.other_windows(app, focused.as_ref()) {
+            let left = 8_usize.saturating_sub(lines.len());
+            if left == 0 {
+                break;
+            }
+            let found = search(&window, app.pid, &mut self.registry, false, left, |k, l| {
+                wanted(k, l)
+            });
+            let place = item.line();
+            lines.extend(found.iter().map(|found| match found.item.line() {
+                line if line == place => line, // the window itself
+                line => format!("{line} (in {place})"),
+            }));
+        }
+        if lines.is_empty() {
+            return String::new();
+        }
+        format!("\nIn another window, by id:\n{}", lines.join("\n"))
     }
 
     fn snapshot_output(&self, app: &App, snapshot: &Snapshot) -> Output {
@@ -484,8 +589,15 @@ impl Desktop {
         } else {
             "in the background"
         };
-        let text = match snapshot.items.len() {
-            0 => format!("{} is {place} and shows no window.", app.name),
+        let menus = Element::app(app.pid)
+            .menu_bar()
+            .map_or_else(Vec::new, |bar| menu_items(&bar));
+        let mut text = match snapshot.items.len() {
+            0 => format!(
+                "{} is {place} and no window of it has the focus.\n{}",
+                app.name,
+                snapshot.text()
+            ),
             1 => format!(
                 "{} is {place}, but it does not tell the Accessibility API what its window shows. If \
                  that stays so, PilotOS cannot operate it: tell the user.\n{}",
@@ -494,13 +606,20 @@ impl Desktop {
             ),
             _ => format!("{} is {place}.\n{}", app.name, snapshot.text()),
         };
+        if !menus.is_empty() {
+            text.push_str(&format!("Menus: {}\n", titles(&menus)));
+        }
+        let menus: Vec<_> = menus.iter().map(|(title, _)| title.as_str()).collect();
         let elements: Vec<_> = snapshot.items.iter().map(to_json).collect();
+        let others: Vec<_> = snapshot.others.iter().map(to_json).collect();
         Output {
             text,
             data: Some(json!({
                 "app": app.name,
                 "in_front": in_front,
                 "elements": elements,
+                "other_windows": others,
+                "menus": menus,
                 "out_of_view": snapshot.out_of_view,
                 "left_out": snapshot.left_out,
             })),
@@ -508,26 +627,30 @@ impl Desktop {
         }
     }
 
-    fn find(&mut self, text: &str) -> Result {
+    fn find(&mut self, text: &str, place: Option<&str>) -> Result {
         let wanted = plain(text);
         if wanted.is_empty() {
             return Err("Say what to find".into());
         }
         self.settle()?;
         let (app, element) = self.target()?;
-        let window = window(&app, &element)?;
-        let found = search(
-            &window,
-            app.pid,
-            &mut self.registry,
-            true,
-            MAX_FOUND,
-            |kind, label| plain(&join(kind, label)).contains(&wanted),
-        );
+        let window = match place {
+            Some(name) => self.window_named(name, &app)?,
+            None => window(&app, &element)?,
+        };
+        let has = |kind: &str, label: &str| plain(&join(kind, label)).contains(&wanted);
+        let found = search(&window, app.pid, &mut self.registry, true, MAX_FOUND, has);
         if found.is_empty() {
+            let (inside, hint) = match place {
+                Some(name) => (format!("the window {name:?} of "), String::new()),
+                None => ("the focused window of ".into(), self.elsewhere(&app, has)),
+            };
             return Ok(Output {
                 data: Some(json!([])),
-                ..Output::text(format!("Nothing in {} has {text:?}.", app.name))
+                ..Output::text(format!(
+                    "Nothing in {inside}{} has {text:?}.{hint}",
+                    app.name
+                ))
             });
         }
         let data = found.iter().map(|found| {
@@ -612,8 +735,10 @@ impl Desktop {
         } else {
             format!("Similar:\n{}", list(&similar))
         };
+        let elsewhere = self.elsewhere(app, |kind, label| fit(target, kind, label).is_some());
         format!(
-            "Nothing in the focused window of {} is named {target:?}. Nothing was done. {hint}",
+            "Nothing in the focused window of {} is named {target:?}. Nothing was done. \
+             {hint}{elsewhere}",
             app.name
         )
     }
@@ -657,6 +782,8 @@ impl Desktop {
     fn press(&mut self, target: &str) -> Result {
         self.settle()?;
         let (Entry { node, name, .. }, app) = self.resolve(target)?;
+        // A row is often pressed through the text or the cell in it.
+        let node = names_row(&node).unwrap_or(node);
         self.allow_press(&node.names(), &app)?;
         self.pending = Pending::Request;
         let around: Vec<_> = std::iter::successors(Some(node), Element::parent)
@@ -665,16 +792,38 @@ impl Desktop {
         for action in ["AXPress", "AXConfirm", "AXOpen"] {
             // What holds a label can often be pressed when the label itself cannot.
             if let Some(element) = around.iter().take(4).find(|element| element.can(action)) {
-                return finish(element.perform(action), &name, "Pressed");
+                return self.try_to(|| element.perform(action), &name, "Pressed");
             }
         }
         if let Some(row) = around.iter().find(|element| element.is_row()) {
-            return finish(row.select(), &name, "Selected the row of");
+            return self.try_to(|| row.select(), &name, "Selected the row of");
         }
         Err(format!(
             "{name} cannot be pressed through the Accessibility API. Nothing was done. A menu command \
              or a keyboard shortcut may do the same."
         ))
+    }
+
+    /// Acts, and does not take the app's word for a failure: Finder opens a folder of its sidebar and
+    /// says that it cannot. An agent that believes this does it twice.
+    fn try_to(
+        &self,
+        act: impl FnOnce() -> std::result::Result<Done, AxError>,
+        name: &str,
+        did: &str,
+    ) -> Result {
+        self.waiter.settle(Duration::ZERO, Duration::ZERO); // forgets what changed before
+        let done = act();
+        if let Err(error) = done
+            && self.waiter.next_change(FOCUS_LIMIT) == Wake::Changed
+        {
+            return Ok(Output::text(format!(
+                "{did} {name}. The app answered that {}, but it changed right after: check that the \
+                 result is what you want before you do it again.",
+                explain(error)
+            )));
+        }
+        finish(done, name, did)
     }
 
     /// Asks the user first if one of these names of an element promises consequences.
@@ -712,10 +861,19 @@ impl Desktop {
                 return Err(PASSWORD.into());
             }
             let node = entry.node;
+            // An element takes the focus only once its window has the keyboard.
+            let entered = self.enter_window(&node)?;
             let focused = self.focus(&node)?;
             if !focused {
                 return Err(format!(
                     "{} does not take the keyboard. Nothing was typed.",
+                    entry.name
+                ));
+            }
+            if !entered && !self.enter_window(&node)? {
+                return Err(format!(
+                    "{} is in a window that does not get the keyboard. Nothing was typed. Try \
+                     set_value.",
                     entry.name
                 ));
             }
@@ -909,12 +1067,13 @@ fn fit(target: &str, kind: &str, label: &str) -> Option<u8> {
 }
 
 /// Leaves the elements a person would mean: those with that label before those of that kind, and
-/// controls before mere text.
+/// controls before rows before mere text.
 fn best<N>(found: Vec<Found<N>>, target: &str) -> Vec<Found<N>> {
     let rank = |found: &Found<N>| {
         (
             fit(target, &found.item.kind, &found.item.label).unwrap_or(u8::MAX),
             !found.is_control,
+            found.item.kind != "row",
             found.item.disabled,
         )
     };
@@ -941,6 +1100,7 @@ fn list<N>(found: &[Found<N>]) -> String {
 fn to_json(item: &Item) -> Value {
     json!({
         "id": item.id,
+        "parent": item.parent,
         "kind": item.kind,
         "label": item.label,
         "value": item.value,
@@ -1031,6 +1191,7 @@ mod tests {
         Item {
             id: id.into(),
             depth: 0,
+            parent: None,
             kind: kind.into(),
             label: label.into(),
             value: None,
@@ -1045,7 +1206,7 @@ mod tests {
         Found {
             node: (),
             item: item(id, kind, label),
-            is_control: kind != "text",
+            is_control: !matches!(kind, "text" | "row"),
             inside: String::new(),
         }
     }
@@ -1099,6 +1260,38 @@ mod tests {
             .map(|found| found.item.id)
             .collect();
         assert_eq!(ids, ["e2", "e3"]); // two buttons stay two: PilotOS does not guess
+    }
+
+    // spec: pilotos.R-019
+    #[test]
+    fn a_name_means_the_row_before_a_text_and_after_a_button() {
+        let first = |all| best(all, "Work").remove(0).item.id;
+        let (text, row) = (found("e1", "text", "Work"), found("e2", "row", "Work"));
+        assert_eq!(first(vec![text.clone(), row.clone()]), "e2");
+        assert_eq!(first(vec![text, row, found("e3", "button", "Work")]), "e3");
+    }
+
+    // spec: pilotos.R-020
+    #[test]
+    fn reports_another_window_that_opened() {
+        let mut desktop = desktop();
+        let app = App {
+            pid: 1,
+            name: "Notes".into(),
+        };
+        let mut snapshot = Snapshot {
+            items: vec![item("e1", "window", "Notes")],
+            ..Snapshot::default()
+        };
+        desktop.remember(&app, &snapshot);
+        snapshot.others = vec![item("e2", "window", "Fonts")];
+        assert!(
+            desktop
+                .changes(&app, &snapshot)
+                .ends_with("+ e2 window \"Fonts\" (another window)")
+        );
+        desktop.remember(&app, &snapshot);
+        assert!(desktop.changes(&app, &snapshot).contains("Nothing changed"));
     }
 
     // spec: pilotos.R-016

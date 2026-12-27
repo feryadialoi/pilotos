@@ -91,8 +91,8 @@ remove it. The safety rules below hold for jobs too.
 |---|---|
 | `run_code` | Runs a JavaScript script that calls the other tools, and reports what changed |
 | `open_app` | Opens an app in the background, or in front if asked |
-| `snapshot` | Lists what the app's focused window shows |
-| `find` | Finds elements by label or kind, also those scrolled out of view |
+| `snapshot` | Lists what the focused window or another one shows, as a tree, and the app's windows and menus |
+| `find` | Finds elements by label or kind in a window, also those scrolled out of view |
 | `press` | Presses a button, link or check box, or selects a row |
 | `set_value` | Replaces the value of a field at once |
 | `type_text`, `key` | Type text, or press a key or shortcut, in that app only |

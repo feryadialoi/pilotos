@@ -41,6 +41,16 @@ Decided on 2026-12-25 by 兴来大人:
     nothing is pressed and the result says the id is unknown.
 - R-006: A compact snapshot leaves out invisible, zero-size and decorative elements and
   caps at 400 elements, saying how many were left out.
+- R-019: A snapshot shows which elements belong together. A row without a label is named by
+  the first text in it. A toolbar, list, table or other group without a label is listed if it
+  holds at least two listed elements, and a plain group only if something is beside it. These
+  unnamed holders do not count towards the cap of R-006.
+  Why: in a flat list nobody can tell which of ten Like buttons belongs to which post.
+- R-020: A snapshot of the focused window also names the app's menus and its other windows and
+  panels. `snapshot` and `find` read one of those when told its title or id. A name is never
+  looked up in another window by itself: if it is only there, nothing is done and the result
+  says where it is.
+  Why: all of an app must be in reach, and a Save in the wrong window must not be pressed.
 - R-014: PilotOS never captures the screen and never asks for the Screen Recording
   permission. For an app that gives no AX data, `snapshot` says so.
 
@@ -60,7 +70,8 @@ Decided on 2026-12-25 by 兴来大人:
 - R-008: PilotOS acts in the background. Keys go straight to the app the agent works in,
   the pointer never moves, and the app the user has in front stays there unless the agent
   is told to bring one to the front.
-
+- R-021: Text for an element goes only to the window that holds it. If the app does not give
+  that window the keyboard, nothing is typed.
 - R-018: An agent can save a script that worked as a job, with a name and a sentence on what
   it does, and the user is asked to allow it. `pilotos run <name> [words]` runs it without an
   agent, `pilotos jobs` lists the jobs, and `run_job` runs one for an agent. The script finds

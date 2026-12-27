@@ -15,6 +15,8 @@ job in one run_code script and name elements by their label. Look first (snapsho
 you cannot know the labels. The result shows what changed on screen, so you need no snapshot after \
 it.
 - If a name fits several elements, nothing is done and the error lists them with their ids.
+- Names are looked up in the focused window only. For another window or panel, give its title to \
+snapshot or find, and use the ids they return.
 - If the user wants to do a job again and again, save the script that worked with save_job. Take what \
 changes from `args`. They can then run it without you, in milliseconds.
 - For commands in the menu bar, use menu: it is the most exact way to do something in an app.
@@ -33,8 +35,9 @@ const RUN_CODE: &str = "\
 Runs a JavaScript async function body that calls the other tools as `await tools.<name>(args)`, so \
 that a whole job takes one round trip. Returns what the script returns and console.logs, and then \
 what changed in the app, so do not return a snapshot. A tool that fails throws and ends the script.
-snapshot gives {app, in_front, elements: [{id, kind, label, value, focused, selected, disabled}], \
-out_of_view, left_out} and find gives such elements, with `inside`. The others give text. Targets \
+snapshot gives {app, in_front, elements: [{id, parent, kind, label, value, focused, selected, \
+disabled}], other_windows, menus, out_of_view, left_out}, where parent is the id of the element around \
+it, and find gives such elements, with `inside`. The others give text. Targets \
 are waited for, so no waits are needed between steps. Example:
 await tools.open_app({app: 'TextEdit'});
 await tools.menu({path: ['File', 'New']});
@@ -69,9 +72,11 @@ pub enum Action {
     },
     Snapshot {
         app: Option<String>,
+        window: Option<String>,
     },
     Find {
         text: String,
+        window: Option<String>,
     },
     Press {
         target: String,
@@ -142,6 +147,7 @@ pub fn definitions() -> Value {
     let app = "Name or bundle id, such as Notes or com.apple.Notes";
     let target = "The element: its label (Save), its kind and label (button \"Save\"), its kind if it \
                   has no label (text area), or its id (e12)";
+    let window = "Title or id of another window or panel to read. Default: the focused window";
     json!([
         tool(
             "run_code",
@@ -165,9 +171,13 @@ pub fn definitions() -> Value {
             "snapshot",
             true,
             "Lists what the app's focused window shows, one element per line: its id, kind, label, value and \
-             state. Indented elements are inside the one above. An id stays with its element.",
+             state. Indented elements are inside the one above. An id stays with its element. Then names \
+             the app's other windows and its menus.",
             &[],
-            json!({ "app": text("Name or bundle id of an open app. Default: the app you used last") })
+            json!({
+                "app": text("Name or bundle id of an open app. Default: the app you used last"),
+                "window": text(window),
+            })
         ),
         tool(
             "find",
@@ -175,7 +185,10 @@ pub fn definitions() -> Value {
             "Finds elements of the focused window whose label or kind contains a text, also those scrolled \
              out of view.",
             &["text"],
-            json!({ "text": text("Part of a label, or a kind such as text field") })
+            json!({
+                "text": text("Part of a label, or a kind such as text field"),
+                "window": text(window),
+            })
         ),
         tool(
             "press",

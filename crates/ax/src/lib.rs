@@ -8,4 +8,7 @@ pub mod registry;
 pub mod tree;
 
 pub use registry::{Entry, IdError, Registry};
-pub use tree::{Attrs, Found, Item, Node, Rect, Snapshot, compact, contains_text, name_of, search};
+pub use tree::{
+    Attrs, Found, Item, Node, Rect, Snapshot, compact, contains_text, name_of, names_row, search,
+    window_item,
+};
