@@ -1,0 +1,72 @@
+# The prebuilt pilotos binary, so that installing needs no Rust.
+#
+# One job compiles the release binary once, runs the tests against the same compiled
+# dependencies, and on main publishes that binary as the latest GitHub release, which
+# install.sh downloads. On a pull request or a ci/ branch it stops before publishing.
+#
+# Every push to main is a release: the next patch version after the newest v* tag, or the
+# workspace's version when there is none. This workflow makes the tag; nobody tags by hand.
+name: release
+
+on:
+  push:
+    branches: [main, "ci/**"]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push makes an older run pointless.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      CARGO_INCREMENTAL: "0"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      ASSET: pilotos-aarch64-apple-darwin.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          last=$(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/v##' \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 || true)
+          if [ -z "$last" ]; then
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          else
+            version="${last%.*}.$((${last##*.} + 1))"
+          fi
+          echo "PILOTOS_VERSION=$version" >> "$GITHUB_ENV"
+          echo "This is v$version"
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Only main writes the cache; other runs read it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build
+        run: cargo build --locked --release
+      - name: Test
+        run: cargo test --locked --release
+      - name: Package
+        run: |
+          test "$(target/release/pilotos --version)" = "pilotos $PILOTOS_VERSION"
+          mkdir dist
+          tar -czf "dist/$ASSET" -C target/release pilotos
+          cd dist && shasum -a 256 "$ASSET" > "$ASSET.sha256"
+      - name: Publish
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "v$PILOTOS_VERSION" dist/*
+          --target "$GITHUB_SHA" --title "v$PILOTOS_VERSION" --generate-notes --latest

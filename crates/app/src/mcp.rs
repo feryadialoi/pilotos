@@ -123,7 +123,7 @@ fn answer(message: &Value) -> Option<Value> {
         "initialize" => json!({
             "protocolVersion": message["params"]["protocolVersion"].as_str().unwrap_or(PROTOCOL),
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "pilotos", "title": "PilotOS", "version": env!("CARGO_PKG_VERSION") },
+            "serverInfo": { "name": "pilotos", "title": "PilotOS", "version": crate::VERSION },
             "instructions": tools::INSTRUCTIONS,
         }),
         "ping" => json!({}),

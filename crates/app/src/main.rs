@@ -19,9 +19,15 @@ use crate::control::Control;
 use crate::desktop::Desktop;
 use crate::jobs::Jobs;
 
+/// The version of the release, which the release workflow sets.
+pub const VERSION: &str = match option_env!("PILOTOS_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 /// Lets AI agents operate your Mac.
 #[derive(Parser)]
-#[command(version)]
+#[command(version = VERSION)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

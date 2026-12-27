@@ -30,8 +30,9 @@ operates them directly.
 
 ## 🚀 Install
 
-You need macOS 14 or later and [Rust](https://rustup.rs) 1.95 or later. The script builds PilotOS
-from source.
+You need macOS 14 or later on Apple silicon. The script downloads the
+[latest release](https://github.com/feryadialoi/pilotos/releases/latest) and checks its SHA-256 sum.
+Run it again to update.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/feryadialoi/pilotos/main/install.sh | sh -s -- --claude
@@ -42,6 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/feryadialoi/pilotos/main/install.sh
 | `--claude` | Also add it to Claude Code, for all your projects |
 | `--codex` | Also add it to Codex |
 | `--dir DIR` | Install into DIR (default: where pilotos already is, else `~/.local/bin`) |
+| `--build` | Build `main` from source instead, with [Rust](https://rustup.rs) 1.95 or later |
 
 For another MCP client, let it start `pilotos mcp`. From a clone, `./install.sh` builds the local
 checkout.

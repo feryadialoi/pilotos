@@ -32,6 +32,9 @@ Decided on 2026-12-25 by 兴来大人:
   naming it. `pilotos check` lists the permissions and whether each is granted.
   - AC-002: Given Accessibility is not granted, when a tool is called, then nothing happens
     and the message names Accessibility.
+- R-022: Every push to `main` that passes its tests becomes a GitHub release with a prebuilt
+  binary, and `pilotos --version` names that release. `install.sh` installs the latest one
+  without Rust, and installs nothing if the download does not match its checksum.
 
 ### Reading
 
